@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#ff0000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="유튜브요약">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>유튜브 영상 요약</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'Segoe UI', -apple-system, sans-serif; background: #0f0f0f; color: #f1f1f1; min-height: 100vh; }
+  .container { max-width: 800px; margin: 0 auto; padding: 40px 20px; }
+  h1 { text-align: center; font-size: 28px; margin-bottom: 8px; }
+  .subtitle { text-align: center; color: #aaa; font-size: 14px; margin-bottom: 32px; }
+  .input-wrap { display: flex; gap: 10px; margin-bottom: 16px; }
+  input[type="text"] {
+    flex: 1; padding: 14px 16px; border-radius: 8px; border: 1px solid #333;
+    background: #1a1a1a; color: #f1f1f1; font-size: 15px; outline: none;
+  }
+  input[type="text"]:focus { border-color: #ff0000; }
+  input[type="text"]::placeholder { color: #666; }
+  button {
+    padding: 14px 28px; border-radius: 8px; border: none; cursor: pointer;
+    font-size: 15px; font-weight: 600; transition: all 0.2s;
+  }
+  .btn-submit { background: #ff0000; color: #fff; }
+  .btn-submit:hover { background: #cc0000; }
+  .btn-submit:disabled { background: #555; cursor: not-allowed; }
+  .prompt-wrap { margin-bottom: 24px; }
+  .prompt-toggle { color: #aaa; font-size: 13px; cursor: pointer; margin-bottom: 8px; }
+  .prompt-toggle:hover { color: #fff; }
+  .prompt-input {
+    display: none; width: 100%; padding: 10px 14px; border-radius: 8px;
+    border: 1px solid #333; background: #1a1a1a; color: #f1f1f1; font-size: 14px;
+    outline: none; resize: none; height: 60px;
+  }
+  .prompt-input:focus { border-color: #ff0000; }
+  .loading { display: none; text-align: center; padding: 40px; }
+  .spinner { display: inline-block; width: 40px; height: 40px; border: 3px solid #333; border-top-color: #ff0000; border-radius: 50%; animation: spin 0.8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .loading-text { margin-top: 12px; color: #aaa; font-size: 14px; }
+  .result { display: none; }
+  .section { background: #1a1a1a; border-radius: 12px; padding: 20px; margin-bottom: 16px; border: 1px solid #262626; }
+  .section-title { font-size: 13px; font-weight: 600; color: #ff4444; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 12px; }
+  .section-body { font-size: 15px; line-height: 1.8; white-space: pre-wrap; word-break: break-word; }
+  .error { background: #2a1515; border-color: #4a2020; }
+  .error .section-title { color: #ff6666; }
+  .meta { display: flex; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+  .tag { background: #262626; padding: 4px 12px; border-radius: 20px; font-size: 12px; color: #aaa; }
+
+  /* 에러 로그 */
+  #debugCard { display: none; margin-top: 16px; }
+  .debug-toggle {
+    font-size: 13px; color: #666; cursor: pointer; user-select: none;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .debug-toggle:hover { color: #aaa; }
+  .debug-actions { display: none; gap: 8px; justify-content: flex-end; margin-top: 8px; }
+  .debug-actions button {
+    font-size: 12px; padding: 4px 12px; background: #262626; color: #aaa;
+    border-radius: 4px; border: 1px solid #333;
+  }
+  .debug-actions button:hover { background: #333; color: #fff; }
+  #debugLog {
+    background: #111; border-radius: 8px; padding: 12px 16px; margin-top: 8px;
+    font-family: 'Consolas', 'Monaco', monospace; font-size: 12px; line-height: 1.6;
+    max-height: 400px; overflow-y: auto; white-space: pre-wrap; word-break: break-all;
+    display: none; border: 1px solid #222;
+  }
+  #debugLog.active { display: block; }
+  #debugLog .log-time { color: #555; }
+  #debugLog .log-info { color: #60a5fa; }
+  #debugLog .log-ok { color: #4ade80; }
+  #debugLog .log-err { color: #f87171; }
+  #debugLog .log-warn { color: #fbbf24; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>YouTube Summary</h1>
+  <p class="subtitle">유튜브 링크를 붙여넣으면 자막을 추출하고 요약해 드립니다</p>
+
+  <div class="input-wrap">
+    <input type="text" id="urlInput" placeholder="https://www.youtube.com/watch?v=..." autofocus>
+    <button class="btn-submit" id="submitBtn" onclick="summarize()">요약</button>
+  </div>
+
+  <div class="prompt-wrap">
+    <div class="prompt-toggle" onclick="togglePrompt()">+ 커스텀 프롬프트 (선택사항)</div>
+    <textarea class="prompt-input" id="promptInput" placeholder="예: 3줄로 요약해줘 / 핵심 키워드 5개만 뽑아줘"></textarea>
+  </div>
+
+  <div class="loading" id="loading">
+    <div class="spinner"></div>
+    <div class="loading-text" id="loadingText">자막 추출 및 요약 중... (최대 1~2분 소요)</div>
+  </div>
+
+  <div class="result" id="result"></div>
+
+  <!-- 에러 로그 -->
+  <div id="debugCard">
+    <div class="debug-toggle" onclick="toggleDebugLog()">&#128270; 에러 로그 (클릭하여 펼치기/접기)</div>
+    <div class="debug-actions" id="debugActions">
+      <button onclick="copyDebugLog()">복사</button>
+      <button onclick="clearDebugLog()">지우기</button>
+    </div>
+    <div id="debugLog"></div>
+  </div>
+</div>
+
+<script>
+const API = 'https://primary-production-8a9dc.up.railway.app/webhook/e718128c-464b-4311-9b9c-dd098914542b';
+
+const urlInput = document.getElementById('urlInput');
+urlInput.addEventListener('keydown', e => { if (e.key === 'Enter') summarize(); });
+
+// ===== 에러 로그 =====
+function debugLog(level, msg) {
+  const el = document.getElementById('debugLog');
+  const card = document.getElementById('debugCard');
+  card.style.display = 'block';
+
+  const time = new Date().toLocaleTimeString('ko-KR');
+  const cls = level === 'err' ? 'log-err' : level === 'ok' ? 'log-ok' : level === 'warn' ? 'log-warn' : 'log-info';
+  const prefix = level === 'err' ? 'ERROR' : level === 'ok' ? 'OK' : level === 'warn' ? 'WARN' : 'INFO';
+  el.innerHTML += `<span class="log-time">[${time}]</span> <span class="${cls}">[${prefix}]</span> ${esc(msg)}\n`;
+  el.scrollTop = el.scrollHeight;
+
+  // 에러 발생 시 자동으로 로그 펼치기
+  if (level === 'err') {
+    el.classList.add('active');
+    document.getElementById('debugActions').style.display = 'flex';
+  }
+}
+
+function toggleDebugLog() {
+  const el = document.getElementById('debugLog');
+  const actions = document.getElementById('debugActions');
+  if (el.classList.contains('active')) {
+    el.classList.remove('active');
+    actions.style.display = 'none';
+  } else {
+    el.classList.add('active');
+    actions.style.display = 'flex';
+  }
+}
+
+function copyDebugLog() {
+  const text = document.getElementById('debugLog').innerText;
+  navigator.clipboard.writeText(text).then(() => {
+    const btn = event.target;
+    btn.textContent = '복사됨!';
+    setTimeout(() => btn.textContent = '복사', 1500);
+  });
+}
+
+function clearDebugLog() {
+  document.getElementById('debugLog').innerHTML = '';
+  document.getElementById('debugLog').classList.remove('active');
+  document.getElementById('debugActions').style.display = 'none';
+  document.getElementById('debugCard').style.display = 'none';
+}
+
+// ===== 유틸리티 =====
+function togglePrompt() {
+  const el = document.querySelector('.prompt-input');
+  el.style.display = el.style.display === 'block' ? 'none' : 'block';
+  if (el.style.display === 'block') el.focus();
+}
+
+function esc(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+
+function sec(title, body) {
+  return `<div class="section"><div class="section-title">${esc(title)}</div><div class="section-body">${esc(body)}</div></div>`;
+}
+
+function formatDuration(ms) {
+  if (ms < 1000) return ms + 'ms';
+  return (ms / 1000).toFixed(1) + '초';
+}
+
+// ===== 메인 =====
+async function summarize() {
+  const url = urlInput.value.trim();
+  if (!url) { urlInput.focus(); return; }
+
+  const btn = document.getElementById('submitBtn');
+  const loading = document.getElementById('loading');
+  const loadingText = document.getElementById('loadingText');
+  const result = document.getElementById('result');
+
+  btn.disabled = true;
+  loading.style.display = 'block';
+  result.style.display = 'none';
+
+  debugLog('info', '=== 요약 요청 시작 ===');
+  debugLog('info', 'URL: ' + url);
+
+  const prompt = document.getElementById('promptInput').value.trim();
+  if (prompt) debugLog('info', '커스텀 프롬프트: ' + prompt);
+
+  let apiUrl = API + '?url=' + encodeURIComponent(url);
+  if (prompt) apiUrl += '&prompt=' + encodeURIComponent(prompt);
+
+  const startTime = Date.now();
+  loadingText.textContent = '자막 추출 중...';
+
+  try {
+    debugLog('info', 'API 요청 전송...');
+    const resp = await fetch(apiUrl);
+    const elapsed = Date.now() - startTime;
+
+    debugLog('info', 'HTTP 응답: ' + resp.status + ' ' + resp.statusText + ' (' + formatDuration(elapsed) + ')');
+
+    if (!resp.ok) {
+      const errText = await resp.text();
+      debugLog('err', 'HTTP 에러 ' + resp.status + ': ' + errText.substring(0, 500));
+      result.innerHTML = `<div class="section error"><div class="section-title">오류</div><div class="section-body">서버 에러 (HTTP ${resp.status})\n${esc(errText.substring(0, 300))}</div></div>`;
+      result.style.display = 'block';
+      return;
+    }
+
+    const rawText = await resp.text();
+    let data;
+    try {
+      data = JSON.parse(rawText);
+    } catch (parseErr) {
+      debugLog('err', 'JSON 파싱 실패: ' + parseErr.message);
+      debugLog('err', '응답 원문 (500자): ' + rawText.substring(0, 500));
+      result.innerHTML = `<div class="section error"><div class="section-title">오류</div><div class="section-body">응답 파싱 실패\n${esc(rawText.substring(0, 300))}</div></div>`;
+      result.style.display = 'block';
+      return;
+    }
+
+    const item = Array.isArray(data) ? data[0] : data;
+
+    if (item.error) {
+      debugLog('err', '워크플로우 에러: ' + item.error);
+      result.innerHTML = `<div class="section error"><div class="section-title">오류</div><div class="section-body">${esc(item.error)}</div></div>`;
+    } else {
+      const lang = item.lang || 'unknown';
+      const langLabel = lang.startsWith('ko') ? '한국어' : lang;
+      debugLog('ok', '요약 완료 (' + formatDuration(elapsed) + ')');
+      debugLog('ok', '언어: ' + langLabel);
+      if (item.transcript) debugLog('ok', '자막: ' + item.transcript.length + '자');
+      if (item.translation) debugLog('ok', '번역: ' + item.translation.length + '자');
+      if (item.summary) debugLog('ok', '요약: ' + item.summary.length + '자');
+
+      let html = '';
+      html += '<div class="meta">';
+      html += `<span class="tag">${esc(langLabel)}</span>`;
+      html += `<span class="tag">${formatDuration(elapsed)}</span>`;
+      if (item.transcript) html += `<span class="tag">자막 ${item.transcript.length}자</span>`;
+      html += '</div>';
+      if (item.summary) html += sec('요약', item.summary);
+      if (item.translation) html += sec('한국어 번역', item.translation);
+      if (item.transcript) html += sec('원문 자막', item.transcript);
+      result.innerHTML = html;
+    }
+    result.style.display = 'block';
+  } catch (e) {
+    const elapsed = Date.now() - startTime;
+    debugLog('err', '요청 실패 (' + formatDuration(elapsed) + '): ' + e.message);
+    if (e.name === 'TypeError' && e.message.includes('fetch')) {
+      debugLog('err', '네트워크 연결 문제 또는 CORS 에러일 수 있습니다');
+    }
+    result.innerHTML = `<div class="section error"><div class="section-title">오류</div><div class="section-body">요청 실패: ${esc(e.message)}</div></div>`;
+    result.style.display = 'block';
+  } finally {
+    btn.disabled = false;
+    loading.style.display = 'none';
+  }
+}
+</script>
+<script>
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js');
+}
+</script>
+</body>
+</html>
